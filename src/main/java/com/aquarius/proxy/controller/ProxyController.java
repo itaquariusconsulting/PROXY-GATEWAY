@@ -83,6 +83,7 @@ public class ProxyController {
     public ResponseEntity<ProxyResponse> forward(@Valid @RequestBody ProxyRequest req,
                                                  HttpServletRequest http) {
         authorize(http, null);
+        inyectarIpCliente(http, req.getHeaders());
         ProxyResponse r = proxyService.forward(req);
         // Devolvemos HTTP 200 siempre; el status real del destino va en el body.
         return ResponseEntity.ok(r);
@@ -93,6 +94,7 @@ public class ProxyController {
     public ResponseEntity<Object> raw(@Valid @RequestBody ProxyRequest req,
                                       HttpServletRequest http) {
         authorize(http, null);
+        inyectarIpCliente(http, req.getHeaders());
         ProxyResponse r = proxyService.forward(req);
         Object body = r.getBody() != null ? r.getBody() : r.getRawBody();
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.getStatus());
@@ -203,6 +205,22 @@ public class ProxyController {
         }
     }
 
+    /**
+     * Inyecta la IP REAL del cliente en los headers que se reenvian al backend,
+     * para que la auditoria y las firmas registren la IP correcta (y no 127.0.0.1,
+     * que es la IP del propio proxy). Respeta un X-Forwarded-For existente
+     * (encadena) y agrega tambien X-Real-IP.
+     */
+    private void inyectarIpCliente(HttpServletRequest http, Map<String, String> headers) {
+        if (headers == null) return;
+        String peer = http.getRemoteAddr();
+        if (peer == null || peer.isBlank()) return;
+        String prior = http.getHeader("X-Forwarded-For");
+        boolean hayPrevio = prior != null && !prior.isBlank();
+        headers.put("X-Forwarded-For", hayPrevio ? prior + ", " + peer : peer);
+        headers.put("X-Real-IP", hayPrevio ? prior.split(",")[0].trim() : peer);
+    }
+
     /** Copia todos los headers del cliente (excepto gateway/ruido) a un mapa. */
     private Map<String, String> copyClientHeaders(HttpServletRequest http) {
         Map<String, String> out = new LinkedHashMap<>();
@@ -214,6 +232,7 @@ public class ProxyController {
             if (SKIP_REQUEST_HEADERS.contains(n.toLowerCase(Locale.ROOT))) continue;
             out.put(n, http.getHeader(n));
         }
+        inyectarIpCliente(http, out);
         return out;
     }
 
