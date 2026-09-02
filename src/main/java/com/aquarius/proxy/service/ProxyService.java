@@ -28,15 +28,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.HttpServletResponse;
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -451,40 +452,77 @@ public class ProxyService {
 
         HttpEntity entity = resp.getEntity();
         if (entity != null) {
-            String text = readBounded(entity.getContent(), props.getMaxResponseBytes());
+            // Se leen BYTES, no caracteres. Leerlos con InputStreamReader(UTF_8) convertia
+            // cada secuencia invalida en U+FFFD y destruia irremediablemente cualquier
+            // archivo binario (xlsx, pdf, imagenes) que pasara por /forward.
+            byte[] bytes = readBoundedBytes(entity.getContent(), props.getMaxResponseBytes());
             ContentType ct = entity.getContentType() != null
                     ? ContentType.parse(entity.getContentType().getValue())
                     : null;
-            if (ct != null && ct.getMimeType() != null
-                    && ct.getMimeType().toLowerCase(Locale.ROOT).contains("json")
-                    && !text.isBlank()) {
-                try {
-                    out.setBody(mapper.readTree(text));
-                } catch (Exception ex) {
+            String mime = (ct != null && ct.getMimeType() != null)
+                    ? ct.getMimeType().toLowerCase(Locale.ROOT) : "";
+
+            if (!esTextual(mime)) {
+                // BINARIO -> Base64. El cliente lo reconoce por rawBodyEncoding.
+                out.setRawBody(Base64.getEncoder().encodeToString(bytes));
+                out.setRawBodyEncoding("base64");
+                log.debug("[proxy] respuesta binaria ({} bytes, {}) devuelta en base64", bytes.length, mime);
+            } else {
+                Charset cs = (ct != null && ct.getCharset() != null)
+                        ? ct.getCharset() : StandardCharsets.UTF_8;
+                String text = new String(bytes, cs);
+                out.setRawBodyEncoding("text");
+                if (mime.contains("json") && !text.isBlank()) {
+                    try {
+                        out.setBody(mapper.readTree(text));
+                    } catch (Exception ex) {
+                        out.setRawBody(text);
+                    }
+                } else {
                     out.setRawBody(text);
                 }
-            } else {
-                out.setRawBody(text);
             }
         }
         return out;
     }
 
-    private String readBounded(InputStream in, long max) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            char[] buf = new char[8 * 1024];
+    /**
+     * Decide si un content-type puede tratarse como TEXTO.
+     *
+     * GOTCHA: los formatos OOXML (xlsx/docx/pptx) son BINARIOS -- son un ZIP -- aunque su
+     * MIME contenga la subcadena "xml":
+     * {@code application/vnd.openxmlformats-officedocument.spreadsheetml.sheet}.
+     * Clasificarlos como texto es justo lo que corrompia los Excel.
+     */
+    private static boolean esTextual(String mime) {
+        if (mime == null || mime.isBlank()) return true;      // sin tipo -> texto (como antes)
+        if (mime.endsWith("+json") || mime.endsWith("+xml")) return true;
+        if (mime.startsWith("application/vnd.") || mime.contains("officedocument")) return false;
+        return mime.startsWith("text/")
+                || mime.equals("application/json")
+                || mime.equals("application/xml")
+                || mime.equals("text/xml")
+                || mime.equals("application/javascript")
+                || mime.equals("application/ecmascript")
+                || mime.equals("application/x-www-form-urlencoded");
+    }
+
+    /** Lee el cuerpo como BYTES con cota maxima (sin interpretar charset). */
+    private byte[] readBoundedBytes(InputStream in, long max) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (InputStream is = in) {
+            byte[] buf = new byte[8 * 1024];
             long total = 0;
             int n;
-            while ((n = r.read(buf)) != -1) {
+            while ((n = is.read(buf)) != -1) {
                 total += n;
                 if (total > max) {
                     throw new ProxyException(HttpStatus.BAD_GATEWAY,
                             "Respuesta del servicio excede el limite (" + max + " bytes)");
                 }
-                sb.append(buf, 0, n);
+                bos.write(buf, 0, n);
             }
         }
-        return sb.toString();
+        return bos.toByteArray();
     }
 }

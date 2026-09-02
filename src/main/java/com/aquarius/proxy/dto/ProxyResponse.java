@@ -29,8 +29,19 @@ public class ProxyResponse {
      */
     private JsonNode body;
 
-    /** Cuerpo crudo (texto) cuando el destino responde algo distinto a JSON. */
+    /** Cuerpo crudo cuando el destino responde algo distinto a JSON. */
     private String rawBody;
+
+    /**
+     * Como viene codificado {@link #rawBody}:
+     * <ul>
+     *   <li>{@code "text"}   : texto plano (comportamiento historico).</li>
+     *   <li>{@code "base64"} : contenido BINARIO (xlsx, pdf, imagenes...) codificado en
+     *       Base64. Antes se leia con InputStreamReader(UTF_8), lo que sustituia cada
+     *       byte invalido por U+FFFD y destruia el archivo.</li>
+     * </ul>
+     */
+    private String rawBodyEncoding = "text";
 
     public int getStatus() { return status; }
     public void setStatus(int status) { this.status = status; }
@@ -49,4 +60,7 @@ public class ProxyResponse {
 
     public String getRawBody() { return rawBody; }
     public void setRawBody(String rawBody) { this.rawBody = rawBody; }
+
+    public String getRawBodyEncoding() { return rawBodyEncoding; }
+    public void setRawBodyEncoding(String rawBodyEncoding) { this.rawBodyEncoding = rawBodyEncoding; }
 }
