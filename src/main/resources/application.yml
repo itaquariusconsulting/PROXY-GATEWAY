@@ -55,6 +55,14 @@ proxy:
   max-upload-bytes: 104857600        # 100 MB
   shared-secret: ""                  # vacio -> sin autenticacion
 
+  # Passthrough transparente: alias -> URL base interna.
+  # El cliente NO elige el destino, solo el alias, asi que aqui no hace falta
+  # la lista blanca de allowed-hosts. Se apunta al /api y no a la raiz a
+  # proposito: colgando de la raiz quedarian publicos /docs y /openapi.json.
+  pass:
+    targets:
+      rrhh: http://127.0.0.1:11102/api
+
 management:
   endpoints:
     web:
